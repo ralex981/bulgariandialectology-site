@@ -29,7 +29,10 @@ GLOSS_FIELDS = ['meaning', 'case', 'number', 'gram_gender', 'definiteness', 'per
 
 
 # menu items for pages the static site adds: (href of the item to follow, title, href)
-EXTRA_MENU = [('/all_tokens_user', 'All Lexemes', '/all_lexemes')]
+EXTRA_MENU = [('/all_tokens_user', 'All Lexemes', '/all_lexemes'), ('/all_lexemes', 'All Phrases', '/phrases'),
+              ('/phrases', 'All Linguistic Traits', '/ltraitstest')]
+# sub-menu items: (title of the parent item, title, href), added at the end of that parent's list
+EXTRA_SUBMENU = [('Site Information', 'Download the Data', '/data')]
 
 
 def url_path(alias):
@@ -114,6 +117,10 @@ class Site:
         for after, title, href in EXTRA_MENU:
             i = next((k for k, it in enumerate(top) if it['href'] == after), len(top) - 1)
             top.insert(i + 1, dict(title=title, href=href, plid=0, children=[], title_attr=''))
+        for parent, title, href in EXTRA_SUBMENU:
+            for it in top:
+                if it['title'] == parent:
+                    it['children'].append(dict(title=title, href=href, plid=1, children=[], title_attr=''))
         return top
 
     def write(self, alias, title, content, *, sidebar='', breadcrumb=None, needs_map=False, page_class='page',
@@ -498,10 +505,20 @@ class Site:
             if not target or target == alias:
                 continue
             self._redirect_stub(alias, url_path(target)); n_stub += 1
+        # merged duplicate tokens: their old URLs go to the token that was kept
+        merged = {o: k for o, k in getattr(c, 'merged', {}).items() if c.node(k)}   # (kept token may be an unused one, dropped)
+        for old_nid, keep in merged.items():
+            alias, target = c.nodes[old_nid].alias, c.nodes[keep].alias
+            if fold(alias) in primary or alias.startswith('node/'):
+                continue
+            primary.add(fold(alias))
+            self._redirect_stub(alias, url_path(target)); n_stub += 1
         table = {}
         for n in c.nodes.values():
             if n.status and not n.alias.startswith('node/'):
                 table['node/' + str(n.nid)] = n.alias
+        for old_nid, keep in merged.items():
+            table['node/' + str(old_nid)] = c.nodes[keep].alias
         for t in c.terms.values():
             if not t.alias.startswith('taxonomy/'):
                 table['taxonomy/term/' + str(t.tid)] = t.alias
@@ -521,7 +538,9 @@ class Site:
         self.written += n_stub
 
     def _redirect_stub(self, alias, target):
-        path = os.path.join(self.out, alias.strip('/'), 'index.html')
+        path = os.path.join(self.out, unicodedata.normalize('NFC', alias.strip('/')), 'index.html')
+        if os.path.exists(path):          # never replace a real page
+            return
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(f'<!doctype html><meta charset="utf-8"><title>Moved</title><link rel="canonical" href="{esc(target)}">'

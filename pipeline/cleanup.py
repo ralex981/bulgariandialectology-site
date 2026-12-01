@@ -13,6 +13,12 @@ Every change is listed in build/cleanup-report.csv so it can be reviewed.
   5. Tokens that no line uses are left out (Ronelle's decision; KEEP_ORPHAN_TOKENS=1 keeps them).
   6. Pages removed on request (Screenshots, Updates) and three PDF links repaired.
   7. Lexemes split where one record held two words (трън 'thorn' / Трън the town).
+  8. Seven lexemes in Latin script/English (close, drug, ...) removed (Ronelle, round 4).
+  9. Village names with H spelled with X (Xuxla, Xvojna, Malevo/Xsk, Stančov Xan) everywhere except
+     glosses and English translations (Ronelle and Vlado, round 4). URLs are unchanged.
+ 10. Duplicate tokens (same form, accents and every tag) merged into one; the merged tokens' URLs
+     redirect to the one kept (Ronelle, round 4). Differences only in Unicode encoding or spacing count
+     as the same.
 """
 import csv, os, re, unicodedata
 
@@ -30,6 +36,47 @@ TEST_FILES = {'test.pdf', 'cammerontestupload.pdf'}
 # трън "thorn" vs the town name Трън (Ronelle, round 3)
 LEXEME_SPLITS = {(87000, 'Trŭn'): ('Трън', 'lexicon/lexemes/трън-town')}
 SPLIT_NID = 9_000_000      # new lexemes get nids above anything Drupal used
+# lexemes entered in Latin script / English by mistake (Ronelle, round 4)
+REMOVED_LEXEMES = {94089: 'close', 76005: 'drug', 86991: 'horn', 86885: 'lambswool', 86311: 'әhә',
+                   90765: 'wipe.out', 75128: 'zveno'}
+# names spelled with X instead of H; not applied to glosses or translations
+NAME_FIXES = [('Huhla', 'Xuxla'), ('Hvojna', 'Xvojna'), ('Hsk', 'Xsk'), ('Stančov Han', 'Stančov Xan')]
+NAME_FIX_SKIP_FIELDS = {'translation', 'meaning'}
+
+
+def _name_re():
+    alts = []
+    for old, new in NAME_FIXES:
+        for form in {unicodedata.normalize('NFC', old), unicodedata.normalize('NFD', old)}:
+            alts.append((re.compile(r'(?<!\w)' + re.escape(form) + r'(?!\w)'), new))
+    return alts
+
+
+NAME_RES = _name_re()
+
+
+def fix_names(s):
+    """Apply NAME_FIXES to text, leaving HTML tags (and so link targets) alone."""
+    if not s or not any(old[:3] in s or unicodedata.normalize('NFD', old)[:3] in s for old, _ in NAME_FIXES):
+        return s
+    parts = re.split(r'(<[^>]*>)', s)
+    for i in range(0, len(parts), 2):
+        for rx, new in NAME_RES:
+            parts[i] = rx.sub(new, parts[i])
+    return ''.join(parts)
+
+
+def token_signature(t):
+    """Everything that identifies a token: its form and every field, compared after Unicode
+    normalization and with runs of spaces collapsed."""
+    def n(v):
+        return ' '.join(unicodedata.normalize('NFC', str(v)).split())
+    sig = [n(t.title)]
+    for f in sorted(t.f):
+        vals = sorted(n(v) for v in t.f[f] if v not in ('', None))
+        if vals:
+            sig.append((f, tuple(vals)))
+    return tuple(sig)
 
 
 def fold(alias):
@@ -105,6 +152,56 @@ def apply(c, report_path=None, drop_orphan_tokens=None):
             t.f['lexeme'] = [new.nid]
         rows.append(['new lexeme', 'lexeme', new.nid, title, alias,
                      f'{len(moved)} token(s) glossed "{gloss}" moved from {old.title} ({lx})'])
+    # Latin-script lexemes
+    for nid, title in REMOVED_LEXEMES.items():
+        n = c.nodes.get(nid)
+        if n is not None and n.type == 'lexeme' and n.title.strip() == title:
+            drop(n, 'lexeme in Latin script, removed at Ronelle\'s request')
+            for t in c.nodes.values():
+                if t.type == 'token' and t.get('lexeme') == nid:
+                    t.f['lexeme'] = []
+                    rows.append(['lexeme cleared', 'token', t.nid, t.title, t.alias, f'its lexeme "{title}" was removed'])
+
+    # H -> X in names
+    n_names = 0
+    for n in c.nodes.values():
+        if not n.status:
+            continue
+        new = fix_names(n.title)
+        if new != n.title:
+            n.title = new; n_names += 1
+        for f, vals in n.f.items():
+            if f in NAME_FIX_SKIP_FIELDS:
+                continue
+            for i, v in enumerate(vals):
+                if isinstance(v, str):
+                    w = fix_names(v)
+                    if w != v:
+                        vals[i] = w; n_names += 1
+    for t in c.terms.values():
+        for attr in ('name', 'description'):
+            v = getattr(t, attr)
+            w = fix_names(v) if isinstance(v, str) else v
+            if w != v:
+                setattr(t, attr, w); n_names += 1
+    rows.append(['renamed', 'names', '', 'H -> X', '', f'{n_names} titles/fields changed (Xuxla, Xvojna, Malevo/Xsk, Stančov Xan)'])
+
+    # duplicate tokens -> one
+    c.merged = {}
+    groups = {}
+    for t in sorted(c.nodes.values(), key=lambda n: n.nid):
+        if t.type == 'token' and t.status:
+            groups.setdefault(token_signature(t), []).append(t)
+    for ts in groups.values():
+        keep = ts[0]
+        for t in ts[1:]:
+            c.merged[t.nid] = keep.nid
+            t.status = 0
+            rows.append(['merged', 'token', t.nid, t.title, t.alias, f'same as token {keep.nid} ({keep.alias})'])
+    if c.merged:
+        for ln in c.nodes.values():
+            if ln.type == 'line' and ln.all('token_reference'):
+                ln.f['token_reference'] = [c.merged.get(x, x) for x in ln.f['token_reference']]
     c.skip_files = set(TEST_FILES)
     for f in TEST_FILES:
         rows.append(['removed', 'file', '', f, 'sites/default/files/' + f, 'test upload'])

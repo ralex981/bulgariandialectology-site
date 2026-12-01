@@ -9,7 +9,7 @@
   var mapEl = document.querySelector('.results-map');
   var countEl = form.querySelector('.result-count');
   var exportsEl = form.querySelector('.exports');
-  var PAGE = KIND === 'alltokens' ? 100 : KIND === 'alllexemes' ? 500 : 200;
+  var PAGE = KIND === 'alltokens' ? 100 : KIND === 'alllexemes' ? 500 : 200;   // All Phrases: 200, as before
   var D = {};           // loaded data
   var current = null;   // {rows, columns(row)->[], groups}
 
@@ -361,6 +361,50 @@
       var ph = D.phrases[id], l = D.lines[ph[2]] || [], o = { Location: (l.length && locOf(l) || [''])[0], Line: l[3] || '', Phrase: ph[0] };
       PHRASE.forEach(function (f) { o[f] = (ph[3][f] || []).join(', '); });
       o['Full line'] = l[4] || ''; o.Translation = l[5] || '';
+      return o;
+    }
+  };
+
+  // All Phrases (old /phrases view): every phrase, by text and line, with its tags; optional Text filter
+  var PHRASE_LABELS = ['Tense-mood', 'Evidential', 'Reflexive', 'Clitic objects', 'Doubled phrase', 'Negation', 'Word order',
+    'Syntactic cohesion', 'Category shift', 'Accentuation', 'Interrogative', 'Verbal phrase', 'Style', 'Miscellaneous'];
+  S.allphrases = {
+    data: ['core', 'phrases'],
+    always: true,
+    run: function (p) {
+      var want = p.field_text_reference_nid && p.field_text_reference_nid !== 'All' ? +p.field_text_reference_nid : 0;
+      var rows = Object.keys(D.phrases).filter(function (id) {
+        var l = D.lines[D.phrases[id][2]];
+        return !want || (l && l[0] === want);
+      });
+      rows.sort(function (a, b) {
+        var la = D.lines[D.phrases[a][2]] || [0, 0], lb = D.lines[D.phrases[b][2]] || [0, 0];
+        var ta = (textOf(la) || [''])[0], tb = (textOf(lb) || [''])[0];
+        return cmp(ta, tb) || (la[1] - lb[1]) || (a - b);
+      });
+      return rows;
+    },
+    render: function (rows, page) {
+      var slice = rows.slice(page * PAGE, (page + 1) * PAGE);
+      var used = PHRASE.filter(function (f) { return slice.some(function (id) { return (D.phrases[id][3][f] || []).length; }); });
+      var head = '<thead><tr><th>Phrase</th><th>Line</th>' + used.map(function (f) { return '<th>' + PHRASE_LABELS[PHRASE.indexOf(f)] + '</th>'; }).join('') + '</tr></thead>';
+      var h = '', cur = null;
+      slice.forEach(function (id) {
+        var ph = D.phrases[id], l = D.lines[ph[2]], tx = l ? textOf(l) : null, key = tx ? tx[0] : '';
+        if (key !== cur) {
+          if (cur !== null) h += '</tbody></table></div>';
+          h += '<h3 class="group">' + (tx ? link(tx[1], tx[0]) : '(no text)') + '</h3><div class="table-scroll"><table class="data phrase-table">' + head + '<tbody>';
+          cur = key;
+        }
+        h += '<tr><td>' + link(ph[1], ph[0]) + '</td><td class="num">' + (l ? link(l[2], String(l[1])) : '') + '</td>' +
+          used.map(function (f) { return '<td>' + esc((ph[3][f] || []).join(', ')) + '</td>'; }).join('') + '</tr>';
+      });
+      if (cur !== null) h += '</tbody></table></div>';
+      return pager(rows.length, page, true) + h + pager(rows.length, page, true);
+    },
+    csv: function (id) {
+      var ph = D.phrases[id], l = D.lines[ph[2]] || [], o = { Phrase: ph[0], ID: id, Text: (l.length && textOf(l) || [''])[0], Line: l[1] || '' };
+      PHRASE.forEach(function (f, i) { o[PHRASE_LABELS[i]] = (ph[3][f] || []).join(', '); });
       return o;
     }
   };

@@ -183,3 +183,4 @@ h3.group .sub { font-weight: 400; font-size: 15px; }
 
 .dict-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
 table.data tr.match td { background: var(--hl); }
+table.phrase-table td:first-child { min-width: 12em; }

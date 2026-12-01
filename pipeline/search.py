@@ -2,9 +2,11 @@
 
 The old site ran these as Drupal Views queries on every request. Here the corpus is
 exported once as compact JSON and the same filters run in the browser (assets/search.js)."""
-import json, os
+import html as htmlmod, json, os, re, unicodedata
+from urllib.parse import quote
 
 from render import esc, rich
+from collate import key as ckey
 
 GRAM = ['case', 'number', 'gram_gender', 'definiteness', 'person', 'tense', 'aspect', 'particle', 'clitic',
         'deictic', 'other', 'pragmatic']
@@ -75,6 +77,70 @@ def export(site):
     return {'allowed': allowed, 'lex_traits': lex_traits}
 
 
+def all_traits(site):
+    """Every linguistic trait with its place in the trait hierarchy and how many tokens carry it."""
+    from collate import key as ckey
+    c = site.c
+    rows = []
+    for n in sorted(c.by_type['linguistic_trait'], key=lambda n: ckey(n.title)):
+        tagged = [t for t in n.all('ling_trait') if t in c.terms]
+        anc = set()
+        for t in tagged:
+            p = c.terms[t].parents[0] if c.terms[t].parents else 0
+            while p and p in c.terms:
+                anc.add(p)
+                p = c.terms[p].parents[0] if c.terms[p].parents else 0
+        paths = []
+        for t in tagged:
+            if t in anc:
+                continue
+            chain, x = [], t
+            while x and x in c.terms:
+                chain.insert(0, c.terms[x].name)
+                x = c.terms[x].parents[0] if c.terms[x].parents else 0
+            # the category names already end in "→" (Phonology →, Vowels →, ...)
+            path = ' '.join(' '.join(p.split()) for p in chain)
+            paths.append(esc(re.sub(r'\s*→\s*$', '', path)))
+        rows.append(f'<tr><td>{site.link(n)}</td><td>{"<br>".join(paths)}</td>'
+                    f'<td class="num">{len(c.tokens_of_trait.get(n.nid, []))}</td></tr>')
+    return (f'<p>{len(rows)} linguistic traits. Click a trait to see the tokens that show it; click a column heading to sort.</p>'
+            '<div class="table-scroll"><table class="data sortable"><thead><tr><th>Linguistic trait</th>'
+            '<th>Classification</th><th>Tokens</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
+
+
+def lexical_variation(site):
+    """The list of lexemes with lexical-variation tags, taken from the How to Use the Site page so it
+    stays in one place. Each word links to a Lexeme Search on its Lexical variation tag."""
+    c = site.c
+    page = c.nodes.get(57915)
+    body = page.get('body', '') if page else ''
+    i = body.find('Imperfective verbs marked * list variants of both aspects.')
+    if i < 0:
+        return ''
+    seg = body[i:body.find('<p>Results of each search', i)]
+    seg = seg.split('</p>', 1)[1] if '</p>' in seg else ''
+    tags = {}
+    for t in c.by_type['token']:
+        sem = c.node(t.get('semantics'))
+        if sem:
+            tags[' '.join(sem.title.split()).lower()] = ' '.join(sem.title.split())
+    items = []
+    for raw in re.split(r'<br\s*/?>', seg):
+        txt = ' '.join(htmlmod.unescape(re.sub(r'<[^>]+>', '', raw)).replace('\xa0', ' ').split())
+        m = re.match(r'(\*?)([^\s"“]+)\s*(.*)', txt)
+        if not m:
+            continue
+        star, word, gloss = m.group(1), m.group(2).rstrip('.'), m.group(3)
+        tag = tags.get(word.lower())
+        w = (f'<a href="/lexemes?title_1={quote(tag)}">{esc(word)}</a>' if tag else esc(word))
+        items.append(f'<li>{star}{w} <span class="g">{esc(gloss)}</span></li>')
+    return ('<p>The Lexical variation box on the <a href="/lexemes">Lexeme Search</a> page finds heteronyms (variant words) '
+            'that occur among the texts on the site. Only variant words which are used in whole dialect groups, or at least '
+            'in one well-defined dialect, have been so tagged. The following lexemes have lexical variation tags; '
+            'imperfective verbs marked * give variants of both aspects. Click a word to see its variants.</p>'
+            '<ul class="plain cols">' + ''.join(items) + '</ul>')
+
+
 def multi_select(name, label, options, with_op=True):
     ops = ('<select name="{0}_op" aria-label="{1} operator"><option value="or">Is one of</option>'
            '<option value="and">Is all of</option><option value="not">Is none of</option>'
@@ -141,7 +207,10 @@ def pages(site, meta):
     f = [text_input('title', 'Lexeme search', True, 'starts'), text_input('field_meaning_value', 'English Gloss', True),
          multi_select('field_lexical_traits_tid', 'Lexical Traits', [(str(t), n) for t, n in meta['lex_traits']], False),
          text_input('title_1', 'Lexical variation')]
-    note = site.view_area('tokens_by_lexeme', 'page_1')
+    note = site.view_area('tokens_by_lexeme', 'page_1') + (
+        '<p>To find heteronyms (variant words) which occur on the site, enter the lexeme in the Lexical variation box. '
+        'Note that only <a href="/lexical-variation">this group of lexemes</a> are tagged in this way '
+        '(imperfective verbs marked * give variants of both aspects).</p>')
     site.write('lexemes', 'Lexeme Search', form(f, 'lexeme', note), scripts=js,
                breadcrumb=[('/', 'Home'), (None, 'Lexeme Search')], page_class='search')
 
@@ -170,6 +239,22 @@ def pages(site, meta):
     f = [text_input('title', 'Search for a lexeme which', True, 'contains')]
     site.write('all_lexemes', 'All Lexemes', form(f, 'alllexemes'), scripts=js,
                breadcrumb=[('/', 'Home'), (None, 'All Lexemes')], page_class='search')
+
+    # All phrases (old /phrases view, without its Nid and Edit columns) ----------------------------
+    texts = sorted(c.by_type['text'], key=lambda n: ckey(n.title))
+    f = [single_select('field_text_reference_nid', 'Text', [(str(n.nid), esc(n.title)) for n in texts])]
+    site.write('phrases', 'All Phrases', form(f, 'allphrases'), scripts=js,
+               breadcrumb=[('/', 'Home'), (None, 'All Phrases')], page_class='search')
+
+    # All linguistic traits (old /ltraitstest view) ------------------------------------------------
+    site.write('ltraitstest', 'All Linguistic Traits', all_traits(site),
+               breadcrumb=[('/', 'Home'), (None, 'All Linguistic Traits')])
+
+    # Lexemes tagged for lexical variation (list from How to Use the Site > Lexeme Search) ---------
+    lv = lexical_variation(site)
+    if lv:
+        site.write('lexical-variation', 'Lexical Variation (Heteronyms)', lv,
+                   breadcrumb=[('/', 'Home'), ('/lexemes', 'Lexeme Search'), (None, 'Lexical Variation')])
 
     # Thematic content: hierarchical list of terms, each linking to its passages
     v9 = c.vocab_by_machine['vocabulary_9']
