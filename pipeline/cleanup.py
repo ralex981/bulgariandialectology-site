@@ -16,6 +16,8 @@ Every change is listed in build/cleanup-report.csv so it can be reviewed.
   8. Seven lexemes in Latin script/English (close, drug, ...) removed (Ronelle, round 4).
   9. Village names with H spelled with X (Xuxla, Xvojna, Malevo/Xsk, Stančov Xan) everywhere except
      glosses and English translations (Ronelle and Vlado, round 4). URLs are unchanged.
+ 11. Text normalized: every accented letter stored one way (Unicode NFC), and the plain apostrophe '
+     written as ’ in transcriptions, so equal forms look and search the same (Ronelle, round 5).
  10. Duplicate tokens (same form, accents and every tag) merged into one; the merged tokens' URLs
      redirect to the one kept (Ronelle, round 4). Differences only in Unicode encoding or spacing count
      as the same.
@@ -40,7 +42,19 @@ SPLIT_NID = 9_000_000      # new lexemes get nids above anything Drupal used
 REMOVED_LEXEMES = {94089: 'close', 76005: 'drug', 86991: 'horn', 86885: 'lambswool', 86311: 'әhә',
                    90765: 'wipe.out', 75128: 'zveno'}
 # names spelled with X instead of H; not applied to glosses or translations
-NAME_FIXES = [('Huhla', 'Xuxla'), ('Hvojna', 'Xvojna'), ('Hsk', 'Xsk'), ('Stančov Han', 'Stančov Xan')]
+NAME_FIXES = [('Huhla', 'Xuxla'), ('Hvojna', 'Xvojna'), ('Hsk', 'Xsk'), ('Stančov Han', 'Stančov Xan'),
+              ('Černovrŭh', 'Černovrŭx')]
+# village codes in the location descriptions: (H), (SH), H2: 105, SH1: 9, H1 = Xvojna 1  ->  X, SX
+CODE_RE = re.compile(r'(?<![\w/])(S?)H(?=\)|\d)')
+# transcription fields where ' is the palatalization mark (always right after a letter) -> ’
+APOSTROPHE_FIELDS = {'token': ('title', 'token'), 'line': ('full_line', 'cyrillic_full_line'),
+                     'phrase': ('title',), 'linguistic_trait': ('title',)}
+# tokens to attach to a lexeme (token nid -> lexeme nid)
+TOKEN_LEXEME = {86919: 10480}      # rògovete -> рог (its lexeme "horn" was removed)
+# list of lexical-variation headwords on How to Use the Site (node 57915): (old HTML, new HTML)
+HOWTO_FIXES = [('*довеждам&nbsp;&nbsp; "bring [someone]"<br />\r\n', ''),
+               ('кумица&nbsp; &nbsp;"godmother"', 'кума&nbsp; &nbsp;"godmother"'),
+               ('*стъпя&nbsp; &nbsp; "step" [v]', '*стъпвам&nbsp; &nbsp; "step" [v]')]
 NAME_FIX_SKIP_FIELDS = {'translation', 'meaning'}
 
 
@@ -103,6 +117,34 @@ def apply(c, report_path=None, drop_orphan_tokens=None):
             n.status = 0
             rows.append(['removed', n.type, n.nid, n.title, n.alias, why])
 
+    # 11. one Unicode form for every accented letter; ’ for the apostrophe in transcriptions
+    n_apos = 0
+    for n in c.nodes.values():
+        n.title = unicodedata.normalize('NFC', n.title)
+        for f, vals in n.f.items():
+            for i, v in enumerate(vals):
+                if isinstance(v, str):
+                    vals[i] = unicodedata.normalize('NFC', v)
+        for f in APOSTROPHE_FIELDS.get(n.type, ()):
+            if f == 'title':
+                if "'" in n.title:
+                    n.title = n.title.replace("'", '’'); n_apos += 1
+            else:
+                for i, v in enumerate(n.f.get(f, [])):
+                    if isinstance(v, str) and "'" in v:
+                        n.f[f][i] = v.replace("'", '’'); n_apos += 1
+    for t in c.terms.values():
+        t.name = unicodedata.normalize('NFC', t.name)
+    rows.append(['normalized', 'text', '', "' -> ’", '', f"{n_apos} transcriptions used ' for the apostrophe"])
+    page = c.nodes.get(57915)
+    if page is not None and page.get('body'):
+        b = page.f['body'][0]
+        for old, new in HOWTO_FIXES:
+            if old in b:
+                b = b.replace(old, new)
+                rows.append(['edited', 'page', 57915, page.title, page.alias, f'lexical variation list: {old[:20]} -> {new[:20] or "(deleted)"}'])
+        page.f['body'][0] = b
+
     # 1. lines that belong to no text
     for n in list(c.nodes.values()):
         if n.type == 'line' and n.status and not n.get('text_reference'):
@@ -162,8 +204,22 @@ def apply(c, report_path=None, drop_orphan_tokens=None):
                     t.f['lexeme'] = []
                     rows.append(['lexeme cleared', 'token', t.nid, t.title, t.alias, f'its lexeme "{title}" was removed'])
 
+    for tok, lx in TOKEN_LEXEME.items():
+        if tok in c.nodes and lx in c.nodes:
+            c.nodes[tok].f['lexeme'] = [lx]
+            rows.append(['lexeme set', 'token', tok, c.nodes[tok].title, c.nodes[tok].alias, f'now under {c.nodes[lx].title}'])
+
     # H -> X in names
     n_names = 0
+    for n in c.nodes.values():
+        if n.status and n.type == 'location':
+            for i, v in enumerate(n.f.get('body', [])):
+                if isinstance(v, str):
+                    parts = re.split(r'(<[^>]+>)', v)
+                    parts[::2] = [CODE_RE.sub(r'\1X', p) for p in parts[::2]]
+                    w = ''.join(parts)
+                    if w != v:
+                        n.f['body'][i] = w; n_names += 1
     for n in c.nodes.values():
         if not n.status:
             continue

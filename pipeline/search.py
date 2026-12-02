@@ -134,8 +134,8 @@ def lexical_variation(site):
         tag = tags.get(word.lower())
         w = (f'<a href="/lexemes?title_1={quote(tag)}">{esc(word)}</a>' if tag else esc(word))
         items.append(f'<li>{star}{w} <span class="g">{esc(gloss)}</span></li>')
-    return ('<p>The Lexical variation box on the <a href="/lexemes">Lexeme Search</a> page finds heteronyms (variant words) '
-            'that occur among the texts on the site. Only variant words which are used in whole dialect groups, or at least '
+    return ('<p>The <a href="/lexemes">Lexical variation</a> box is used to find heteronyms '
+            '(variant words) which occur among the texts on the site. Only variant words which are used in whole dialect groups, or at least '
             'in one well-defined dialect, have been so tagged. The following lexemes have lexical variation tags; '
             'imperfective verbs marked * give variants of both aspects. Click a word to see its variants.</p>'
             '<ul class="plain cols">' + ''.join(items) + '</ul>')

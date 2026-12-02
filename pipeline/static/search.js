@@ -21,7 +21,7 @@
   }
   // MySQL's utf8_general_ci comparisons ignore case and accents; do the same.
   function norm(s) {
-    return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+    return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/'/g, '’').toLowerCase().trim();
   }
   function load(names) {
     return Promise.all(names.map(function (n) {
