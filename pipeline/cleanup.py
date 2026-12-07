@@ -21,6 +21,10 @@ Every change is listed in build/cleanup-report.csv so it can be reviewed.
  10. Duplicate tokens (same form, accents and every tag) merged into one; the merged tokens' URLs
      redirect to the one kept (Ronelle, round 4). Differences only in Unicode encoding or spacing count
      as the same.
+ 12. Vlado's round-6 edits (through Ronnie): the lexical trait "loan translation" removed (no lexeme
+     used it); the aspect value I/P removed from the Aspect options and from the two tokens tagged
+     with it; "(unexpected)" dropped from the trait "masculine plural -/e/" (its URL is unchanged);
+     the token t’ičә̥ɤškɤ̀tɤ tagged ger under Verb-form.
 """
 import csv, os, re, unicodedata
 
@@ -55,6 +59,11 @@ TOKEN_LEXEME = {86919: 10480}      # rògovete -> рог (its lexeme "horn" was 
 HOWTO_FIXES = [('*довеждам&nbsp;&nbsp; "bring [someone]"<br />\r\n', ''),
                ('кумица&nbsp; &nbsp;"godmother"', 'кума&nbsp; &nbsp;"godmother"'),
                ('*стъпя&nbsp; &nbsp; "step" [v]', '*стъпвам&nbsp; &nbsp; "step" [v]')]
+# round 6 (Vlado): taxonomy terms removed, terms renamed, list values removed, tags added to tokens
+REMOVED_TERMS = {737: 'loan translation'}
+TERM_RENAMES = {382: ('masculine plural -/e/ (unexpected)', 'masculine plural -/e/')}
+REMOVED_VALUES = {'aspect': ['I/P']}
+TOKEN_TAGS = {57493: {'tense': 'ger'}}     # t’ičә̥ɤškɤ̀tɤ: Verb-form ger
 NAME_FIX_SKIP_FIELDS = {'translation', 'meaning'}
 
 
@@ -144,6 +153,39 @@ def apply(c, report_path=None, drop_orphan_tokens=None):
                 b = b.replace(old, new)
                 rows.append(['edited', 'page', 57915, page.title, page.alias, f'lexical variation list: {old[:20]} -> {new[:20] or "(deleted)"}'])
         page.f['body'][0] = b
+
+    # 12. Vlado's round-6 edits
+    for tid, name in REMOVED_TERMS.items():
+        t = c.terms.get(tid)
+        if t is None or t.name != name:
+            continue
+        users = [n.nid for n in c.nodes.values() if tid in n.all('lexical_traits')]
+        if users:
+            raise ValueError(f'term {name!r} is still used by {users}')
+        for p in t.parents:
+            c.terms[p].children.remove(tid)
+        del c.terms[tid]
+        rows.append(['removed', 'term', tid, name, t.alias, 'Vlado, round 6'])
+    for tid, (old, new) in TERM_RENAMES.items():
+        t = c.terms.get(tid)
+        if t is not None and t.name == old:
+            t.name = new
+            rows.append(['renamed', 'term', tid, new, t.alias, f'was "{old}" (Vlado, round 6)'])
+    for field, values in REMOVED_VALUES.items():
+        for v in values:
+            c.allowed.get(field, {}).pop(v, None)
+            for n in c.nodes.values():
+                if v in n.f.get(field, []):
+                    n.f[field] = [x for x in n.f[field] if x != v]
+                    rows.append(['tag removed', n.type, n.nid, n.title, n.alias, f'{field} {v} (Vlado, round 6)'])
+    for nid, tags in TOKEN_TAGS.items():
+        n = c.nodes.get(nid)
+        if n is None:
+            continue
+        for field, v in tags.items():
+            if v not in n.f.get(field, []):
+                n.f.setdefault(field, []).append(v)
+                rows.append(['tag added', n.type, nid, n.title, n.alias, f'{field} {v} (Vlado, round 6)'])
 
     # 1. lines that belong to no text
     for n in list(c.nodes.values()):
