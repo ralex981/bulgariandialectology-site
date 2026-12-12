@@ -25,6 +25,10 @@ Every change is listed in build/cleanup-report.csv so it can be reviewed.
      used it); the aspect value I/P removed from the Aspect options and from the two tokens tagged
      with it; "(unexpected)" dropped from the trait "masculine plural -/e/" (its URL is unchanged);
      the token t’ičә̥ɤškɤ̀tɤ tagged ger under Verb-form.
+ 13. Round 7 (Ronnie and Vlado): "(unexpected)" also dropped from the trait "masculine plural -/je/"
+     (-/ove/ keeps it); on How to Use the Site, English and Bulgarian, the I/P line is removed from
+     the Aspect key, and "(unexpected)" / "(неочаквано)" is dropped for the plurals -/e/ (feminine
+     and masculine) and masculine -/je/.
 """
 import csv, os, re, unicodedata
 
@@ -61,7 +65,20 @@ HOWTO_FIXES = [('*довеждам&nbsp;&nbsp; "bring [someone]"<br />\r\n', '')
                ('*стъпя&nbsp; &nbsp; "step" [v]', '*стъпвам&nbsp; &nbsp; "step" [v]')]
 # round 6 (Vlado): taxonomy terms removed, terms renamed, list values removed, tags added to tokens
 REMOVED_TERMS = {737: 'loan translation'}
-TERM_RENAMES = {382: ('masculine plural -/e/ (unexpected)', 'masculine plural -/e/')}
+TERM_RENAMES = {382: ('masculine plural -/e/ (unexpected)', 'masculine plural -/e/'),
+                379: ('masculine plural -/je/ (unexpected)', 'masculine plural -/je/')}   # round 7
+# round 7: How to Use the Site, English (57915) and Bulgarian (94500): page nid -> [(old HTML, new HTML)]
+PAGE_FIXES = {
+    57915: [('\r\n\t<li><em>I/P</em> –&nbsp;biaspectual</li>', ''),
+            ('masculine plural -/e/ (unexpected)</li>', 'masculine plural -/e/</li>'),
+            ('masculine plural -/je/ (unexpected)</li>', 'masculine plural -/je/</li>')],
+    94500: [('\r\n\t<li><em>I/P</em>&nbsp;–&nbsp;двувидов<br />\r\n\t&nbsp;</li>', ''),
+            ('окончание -/е/ за женски род (неочаквано)</li>', 'окончание -/е/ за женски род</li>'),
+            ('masculine plural -/e/ (unexpected)</li>', 'masculine plural -/e/</li>'),
+            ('окончание -/е/ за мъжки род (неочаквано)</li>', 'окончание -/е/ за мъжки род</li>'),
+            ('masculine plural -/je/ (unexpected)</li>', 'masculine plural -/je/</li>'),
+            ('окончание -/йе/ за мъжки род (неочаквано)</li>', 'окончание -/йе/ за мъжки род</li>')],
+}
 REMOVED_VALUES = {'aspect': ['I/P']}
 TOKEN_TAGS = {57493: {'tense': 'ger'}}     # t’ičә̥ɤškɤ̀tɤ: Verb-form ger
 NAME_FIX_SKIP_FIELDS = {'translation', 'meaning'}
@@ -170,7 +187,7 @@ def apply(c, report_path=None, drop_orphan_tokens=None):
         t = c.terms.get(tid)
         if t is not None and t.name == old:
             t.name = new
-            rows.append(['renamed', 'term', tid, new, t.alias, f'was "{old}" (Vlado, round 6)'])
+            rows.append(['renamed', 'term', tid, new, t.alias, f'was "{old}" (Vlado, rounds 6-7)'])
     for field, values in REMOVED_VALUES.items():
         for v in values:
             c.allowed.get(field, {}).pop(v, None)
@@ -186,6 +203,20 @@ def apply(c, report_path=None, drop_orphan_tokens=None):
             if v not in n.f.get(field, []):
                 n.f.setdefault(field, []).append(v)
                 rows.append(['tag added', n.type, nid, n.title, n.alias, f'{field} {v} (Vlado, round 6)'])
+
+    # 13. round 7: How to Use the Site pages
+    for nid, fixes in PAGE_FIXES.items():
+        page = c.nodes.get(nid)
+        if page is None or not page.get('body'):
+            continue
+        b = page.f['body'][0]
+        for old, new in fixes:
+            if b.count(old) != 1:
+                print(f'cleanup: page {nid}: expected one {old[:40]!r}, found {b.count(old)}; not changed')
+                continue
+            b = b.replace(old, new)
+            rows.append(['edited', 'page', nid, page.title, page.alias, f'{old.strip()[:40]} -> {new[:40] or "(deleted)"} (round 7)'])
+        page.f['body'][0] = b
 
     # 1. lines that belong to no text
     for n in list(c.nodes.values()):
